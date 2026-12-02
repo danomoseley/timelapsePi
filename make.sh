@@ -9,8 +9,20 @@ libx264_preset=${LIBX264_PRESET:-medium}
 # Lower CRF = higher quality, 17 should be effectively lossless and 23 is default
 libx264_crf=${LIBX264_CRF:-17}
 
-# Mystery value to help fix extra frame lag between stitched timelapse chunks
+# How the 60x step picks frames from each run's new segments:
+#   select (default) - keep exactly every 60th frame. Each run's chunk then joins the day's video
+#       with no repeated or dropped frames, so no trimming is needed.
+#   setpts - the original method: squeeze time with setpts=PTS/60 and let ffmpeg's frame-rate
+#       conversion drop frames. That conversion lets ~2 extra frames through at the start of every
+#       run, a visible stall at each join; trimming SNIP_MICROSECONDS (found by trial, ~2.24 frames
+#       at 25 fps) hides most of it. Kept as a fallback: FRAME_SELECTION=setpts in config.cfg.
+FRAME_SELECTION=${FRAME_SELECTION:-select}
 snip_microseconds=${SNIP_MICROSECONDS:-89600}
+if [ "$FRAME_SELECTION" = "setpts" ]; then
+    speedup_args=(-filter:v "setpts=PTS/60" -ss "${snip_microseconds}us")
+else
+    speedup_args=(-filter:v "select='not(mod(n,60))',setpts=N/(25*TB)" -fps_mode passthrough)
+fi
 
 # The camera Pi (user@address) to pull recordings from
 PI_HOST=${PI_HOST:-pi@192.168.2.14}
@@ -160,8 +172,8 @@ if [ ! -s "$processing_dir/${date}-list.txt" ]; then
 fi
 
 tik=$SECONDS
-echo "Starting FFmpeg 60x processing (preset: ${libx264_preset}, crf: ${libx264_crf})..." | tee -a $log_file
-nice -19 ffmpeg -loglevel error -y -r 25 -f concat -safe 0 -i $processing_dir/${date}-list.txt -filter:v "setpts=PTS/60" -c:v libx264 -preset "$libx264_preset" -crf "$libx264_crf" -an -ss "${snip_microseconds}us" -f mp4 "${processing_dir}/${date}-60.mp4" | tee -a $log_file
+echo "Starting FFmpeg 60x processing (preset: ${libx264_preset}, crf: ${libx264_crf}, frames: ${FRAME_SELECTION})..." | tee -a $log_file
+nice -19 ffmpeg -loglevel error -y -r 25 -f concat -safe 0 -i $processing_dir/${date}-list.txt "${speedup_args[@]}" -c:v libx264 -preset "$libx264_preset" -crf "$libx264_crf" -an -f mp4 "${processing_dir}/${date}-60.mp4" | tee -a $log_file
 print_stats $tik "FFmpeg 60x"
 
 append_new_video "60"
