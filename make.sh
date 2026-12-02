@@ -277,15 +277,5 @@ else
     echo "Skipping latest timelapse processing and upload" | tee -a $log_file
 fi
 
-mv $processing_dir/*.mp4 $dir
-
-trap - EXIT
-
-rm -Rf $tmp_dir
-
-ln -sf "${dir}/${date}-60.mp4" "${dir}/latest-60.mp4"
-ln -sf "${dir}/${date}-960.mp4" "${dir}/latest-960.mp4"
-ln -sf "$log_file" "${dir}/latest-output.txt"
-
 print_stats $start "Total processing"
 
