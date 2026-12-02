@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 
+import glob
+import shutil
+import signal
+import sys
 import time
 from picamera import PiCamera, PiCameraCircularIO
 import boto3
@@ -44,6 +48,25 @@ ALERT_EMAIL_FROM = CONFIG.get('ALERT_EMAIL_FROM', ALERT_EMAIL_USER)
 ALERT_EMAIL_TO = CONFIG.get('ALERT_EMAIL_TO', ALERT_EMAIL_USER)
 
 
+# systemd stops the service with SIGTERM (the crontab stop at sunset). Python's default for SIGTERM
+# kills the process without running finally blocks, which left the last segment named
+# .h264~incomplete, a name make.sh never pulls. Exiting through SystemExit runs the finally below,
+# which stops the recording and renames the file.
+signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))
+
+# Leftovers from an earlier run (only one copy of this script runs, so nothing is still writing
+# them). make.sh only pulls and converts today's recordings, so anything from a previous day (a
+# crash, a late stop, days without network) would sit here until the disk fills: delete it.
+# Today's segment cut short by a crash or power loss gets its final name so make.sh picks it up.
+today = datetime.now().strftime("%y%m%d")
+for leftover in sorted(glob.glob(os.path.join(VID_DIR, '*.h264*'))):
+    name = os.path.basename(leftover)
+    if not name.startswith(today):
+        os.remove(leftover)
+        print(f"Deleted {name}: from a previous day, make.sh only converts today's", flush=True)
+    elif name.endswith('~incomplete'):
+        os.rename(leftover, leftover[:-len('~incomplete')])
+
 def sendAlertEmail(errors, attachments=None):
     if not (ALERT_EMAIL_USER and ALERT_EMAIL_PASSWORD):
         print(f"Alert (email not configured): {errors[0]}", flush=True)
@@ -83,6 +106,58 @@ def upload_file(previous_file):
         Key=previous_filename,
         ContentType='video/h264'
     )
+
+# --- Checks run at every segment split (every 5 minutes) ---
+# Nothing pulling: make.sh on the server pulls finished segments every 10 minutes during the day.
+# An old finished segment means it isn't (server down, network down, rsync failing): email once.
+STALE_ALERT_MINUTES = 60
+# Low disk: one day of recordings is ~25-30 GB in winter, more on long summer days. Below this much
+# free space, delete the oldest finished segments so the camera keeps recording.
+MIN_FREE_BYTES = 3 * 1024**3
+
+pull_alert_sent = False
+low_disk_alert_day = None
+
+def finished_segments():
+    """Finished segments, oldest first (names are yymmddHHMM.h264)."""
+    return sorted(glob.glob(os.path.join(VID_DIR, '*.h264')))
+
+def free_low_disk():
+    global low_disk_alert_day
+    deleted = []
+    segments = finished_segments()
+    while segments and shutil.disk_usage(VID_DIR).free < MIN_FREE_BYTES:
+        oldest = segments.pop(0)
+        os.remove(oldest)
+        deleted.append(os.path.basename(oldest))
+        print(f"Low disk space: deleted {os.path.basename(oldest)}", flush=True)
+    today = datetime.now().strftime("%y%m%d")
+    if deleted and low_disk_alert_day != today:
+        sendAlertEmail([f"Camera Pi low on disk space, deleted {len(deleted)} recordings",
+                        'Deleted: ' + ', '.join(deleted),
+                        'Is make.sh pulling the recordings?'])
+        low_disk_alert_day = today
+
+def check_pulls():
+    global pull_alert_sent
+    segments = finished_segments()
+    age_minutes = (time.time() - os.path.getmtime(segments[0])) / 60 if segments else 0
+    if age_minutes > STALE_ALERT_MINUTES:
+        if not pull_alert_sent:
+            sendAlertEmail([f"Camera recordings not being pulled for {age_minutes:.0f} minutes",
+                            f"Oldest waiting: {os.path.basename(segments[0])}, {len(segments)} waiting",
+                            'Is media.home (make.sh) up and able to reach the camera Pi?'])
+            pull_alert_sent = True
+    elif pull_alert_sent:
+        sendAlertEmail(['Camera recordings are being pulled again'])
+        pull_alert_sent = False
+
+def run_checks():
+    for check in (free_low_disk, check_pulls):
+        try:
+            check()
+        except Exception as e:   # e.g. no network for the email; try again at the next split
+            print(f"{check.__name__} failed: {e}", flush=True)
 
 class DetectMotion(picamera.array.PiMotionAnalysis):
     def analyze(self, a):
@@ -134,6 +209,7 @@ with PiCamera() as camera:
                     # os.remove(previous_video_filename)
                     os.rename(previous_video_filename, previous_video_filename.replace('~incomplete',''))
                     current_video_start_time = time.perf_counter()
+                    run_checks()
 
                 try:
                     if not S3_BUCKET:
