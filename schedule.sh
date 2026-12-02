@@ -3,7 +3,8 @@
 DIR=$(cd $(dirname $0); pwd -P)
 source $DIR/config.cfg
 
-# photo (default): takePic.sh every minute from sunrise to sunset, rescheduled at sunset.
+# photo (default): takePic.sh every minute from sunrise to sunset. Run this either from cron at
+#     midnight, or once by hand to set up a #SCHEDULE_COMMAND line that reruns it at sunset.
 # video: start the timelapsePi service (takeVid.py) at sunrise and stop it at sunset; root's
 #     crontab runs this script at midnight (see crontab_root_example.txt).
 TIMELAPSE_MODE=${TIMELAPSE_MODE:-photo}
@@ -13,9 +14,14 @@ schedule_command="$DIR/schedule.sh"
 start_command="/sbin/service timelapsePi start \&\& systemctl enable timelapsePi"
 stop_command="/sbin/service timelapsePi stop \&\& systemctl disable timelapsePi"
 
-tomorrow=$(date --date='tomorrow' +"%Y-%m-%d")
+# Run at midnight by cron: today's times. Run at sunset by the #SCHEDULE_COMMAND line: tomorrow's.
+if [ "$(date +%-H)" -lt 12 ]; then
+    schedule_date=$(date +"%Y-%m-%d")
+else
+    schedule_date=$(date --date='tomorrow' +"%Y-%m-%d")
+fi
 
-url="https://api.sunrise-sunset.org/json?date=$tomorrow&lat=$SUNRISE_SUNSET_LATITUDE&lng=$SUNRISE_SUNSET_LONGITUDE"
+url="https://api.sunrise-sunset.org/json?date=$schedule_date&lat=$SUNRISE_SUNSET_LATITUDE&lng=$SUNRISE_SUNSET_LONGITUDE"
 # api.sunrise-sunset.org, retried; on Nov 25-Dec 1 2026 the lookup failed (no network) and the old
 # code installed 7:00 as both sunrise and sunset (start 6:30, stop 19:30). Now a failed lookup keeps
 # the current schedule.
@@ -85,7 +91,11 @@ else
     cron=$(sed "s,.*#RANGE_COMMAND$,$range_cron,g" <<< "$cron")
     cron=$(sed "s,.*#SUNSET_COMMAND$,$sunset_cron,g" <<< "$cron")
     cron=$(sed "s,.*#SCHEDULE_COMMAND$,$schedule_cron,g" <<< "$cron")
-    tags="SUNRISE_COMMAND RANGE_COMMAND SUNSET_COMMAND SCHEDULE_COMMAND"
+    tags="SUNRISE_COMMAND RANGE_COMMAND SUNSET_COMMAND"
+    # The sunset rerun is optional: setups that run this from cron at midnight don't have it
+    if grep -q '#SCHEDULE_COMMAND$' <<< "$cron"; then
+        tags="$tags SCHEDULE_COMMAND"
+    fi
 fi
 
 for tag in $tags; do
@@ -98,7 +108,7 @@ echo "$cron" | crontab -
 
 if [ "$TIMELAPSE_MODE" != "video" ]; then
     timezone=$(date +%Z)
-    expires_sunrise=$(date -d "$tomorrow $sunrise_hour:$sunrise_minute $timezone" --utc +'%Y-%m-%dT%H:%M:%SZ')
+    expires_sunrise=$(date -d "$schedule_date $sunrise_hour:$sunrise_minute $timezone" --utc +'%Y-%m-%dT%H:%M:%SZ')
 
     /home/pi/.local/bin/aws s3 cp --quiet "$DIR/black.jpg" s3://camp.danomoseley.com/latest_pic.jpg --expires "$expires_sunrise"
 
