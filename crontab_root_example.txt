@@ -1,1 +1,7 @@
+# Photo version (takePic.sh): reboot when it reports a camera I/O error
 * * * * * /home/pi/timelapsePi/errorReboot.sh
+# Video version (TIMELAPSE_MODE=video in config.cfg): each night schedule.sh recomputes the
+# sunrise/sunset start and stop of the timelapsePi service and rewrites the two lines below
+0 0 * * * /home/pi/timelapsePi/schedule.sh 2>&1 | /usr/bin/logger -t schedule.sh
+#START_COMMAND
+#STOP_COMMAND

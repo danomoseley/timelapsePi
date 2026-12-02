@@ -3,8 +3,15 @@
 DIR=$(cd $(dirname $0); pwd -P)
 source $DIR/config.cfg
 
+# photo (default): takePic.sh every minute from sunrise to sunset, rescheduled at sunset.
+# video: start the timelapsePi service (takeVid.py) at sunrise and stop it at sunset; root's
+#     crontab runs this script at midnight (see crontab_root_example.txt).
+TIMELAPSE_MODE=${TIMELAPSE_MODE:-photo}
+
 command="$DIR/takePic.sh"
 schedule_command="$DIR/schedule.sh"
+start_command="/sbin/service timelapsePi start \&\& systemctl enable timelapsePi"
+stop_command="/sbin/service timelapsePi stop \&\& systemctl disable timelapsePi"
 
 tomorrow=$(date --date='tomorrow' +"%Y-%m-%d")
 
@@ -45,23 +52,32 @@ fi
 
 cron_hour_end=$((sunset_hour-1))
 
-sunrise_cron="$sunrise_minute-59 $sunrise_hour * * * $command $sunrise_minute #SUNRISE_COMMAND"
-range_cron="* $cron_hour_start-$cron_hour_end * * * $command #RANGE_COMMAND"
-sunset_cron="0-$sunset_minute $sunset_hour * * * $command $sunset_minute #SUNSET_COMMAND"
-schedule_cron="$sunset_minute $sunset_hour * * * $schedule_command #SCHEDULE_COMMAND"
-
 cron=$(crontab -l)
-cron=$(sed "s,.*#SUNRISE_COMMAND$,$sunrise_cron,g" <<< "$cron")
-cron=$(sed "s,.*#RANGE_COMMAND$,$range_cron,g" <<< "$cron")
-cron=$(sed "s,.*#SUNSET_COMMAND$,$sunset_cron,g" <<< "$cron")
-cron=$(sed "s,.*#SCHEDULE_COMMAND$,$schedule_cron,g" <<< "$cron")
+if [ "$TIMELAPSE_MODE" = "video" ]; then
+    sunrise_cron="$sunrise_minute $sunrise_hour * * * $start_command #START_COMMAND"
+    sunset_cron="$sunset_minute $sunset_hour * * * $stop_command #STOP_COMMAND"
 
-timezone=$(date +%Z)
-expires_sunrise=$(date -d "$tomorrow $sunrise_hour:$sunrise_minute $timezone" --utc +'%Y-%m-%dT%H:%M:%SZ')
+    cron=$(sed "s,.*#START_COMMAND$,$sunrise_cron,g" <<< "$cron")
+    cron=$(sed "s,.*#STOP_COMMAND$,$sunset_cron,g" <<< "$cron")
+else
+    sunrise_cron="$sunrise_minute-59 $sunrise_hour * * * $command $sunrise_minute #SUNRISE_COMMAND"
+    range_cron="* $cron_hour_start-$cron_hour_end * * * $command #RANGE_COMMAND"
+    sunset_cron="0-$sunset_minute $sunset_hour * * * $command $sunset_minute #SUNSET_COMMAND"
+    schedule_cron="$sunset_minute $sunset_hour * * * $schedule_command #SCHEDULE_COMMAND"
 
-/home/pi/.local/bin/aws s3 cp --quiet "$DIR/black.jpg" s3://camp.danomoseley.com/latest_pic.jpg --expires "$expires_sunrise"
+    cron=$(sed "s,.*#SUNRISE_COMMAND$,$sunrise_cron,g" <<< "$cron")
+    cron=$(sed "s,.*#RANGE_COMMAND$,$range_cron,g" <<< "$cron")
+    cron=$(sed "s,.*#SUNSET_COMMAND$,$sunset_cron,g" <<< "$cron")
+    cron=$(sed "s,.*#SCHEDULE_COMMAND$,$schedule_cron,g" <<< "$cron")
+fi
 
 echo "$cron" | crontab -
 
-source $DIR/weather.sh
+if [ "$TIMELAPSE_MODE" != "video" ]; then
+    timezone=$(date +%Z)
+    expires_sunrise=$(date -d "$tomorrow $sunrise_hour:$sunrise_minute $timezone" --utc +'%Y-%m-%dT%H:%M:%SZ')
 
+    /home/pi/.local/bin/aws s3 cp --quiet "$DIR/black.jpg" s3://camp.danomoseley.com/latest_pic.jpg --expires "$expires_sunrise"
+
+    source $DIR/weather.sh
+fi
