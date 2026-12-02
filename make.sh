@@ -156,7 +156,7 @@ append_new_video "60"
 nice -19 ffmpeg -loglevel error -y -r 25 -sseof -10 -i "${processing_dir}/${date}-60.mp4" -c copy "${processing_dir}/latest-clip-60.mp4" | tee -a $log_file
 
 tik=$SECONDS
-/home/dan/nvidia/ffmpeg/ffmpeg -loglevel error -y -hwaccel cuda -i "${processing_dir}/latest-clip-60.mp4" -an -c:v h264_nvenc -preset p7 -tune hq -rc constqp -f mp4 "${processing_dir}/latest-clip-60-web.mp4" | tee -a $log_file
+ffmpeg -loglevel error -y -hwaccel cuda -i "${processing_dir}/latest-clip-60.mp4" -an -c:v h264_nvenc -preset p7 -tune hq -rc constqp -f mp4 "${processing_dir}/latest-clip-60-web.mp4" | tee -a $log_file
 print_stats $tik "FFmpeg latest-clip-60-web"
 
 echo "Starting upload to Cloudflare Stream..." | tee -a $log_file
@@ -203,7 +203,7 @@ if [ $(( 10#$start_minute % $DAILY_TIMELAPSE_UPLOAD_INTERVAL )) -eq 0 ] || [ "$1
     tik=$SECONDS
     echo "Starting FFmpeg 480x processing..." | tee -a $log_file
     #/home/dan/nvidia/ffmpeg/ffmpeg -loglevel error -y -hwaccel cuda -i "${processing_dir}/${date}-60.mp4" -filter:v "setpts=PTS/16" -an -c:v h264_nvenc -preset p7 -tune hq -rc constqp -f mp4 "${processing_dir}/${date}-960.mp4" | tee -a $log_file
-    /home/dan/nvidia/ffmpeg/ffmpeg -loglevel error -y -hwaccel cuda -i "${processing_dir}/${date}-60.mp4" -filter:v "setpts=PTS/8" -an -c:v h264_nvenc -preset p7 -tune hq -rc constqp -f mp4 "${processing_dir}/${date}-480.mp4" | tee -a $log_file
+    ffmpeg -loglevel error -y -hwaccel cuda -i "${processing_dir}/${date}-60.mp4" -filter:v "setpts=PTS/8" -an -c:v h264_nvenc -preset p7 -tune hq -rc constqp -f mp4 "${processing_dir}/${date}-480.mp4" | tee -a $log_file
     #nice -19 ffmpeg -loglevel error -y -i "${processing_dir}/${date}-60.mp4" -filter:v "setpts=PTS/16" -c:v libx264 -preset "$libx264_preset" -crf "$libx264_crf" -an -f mp4 "${processing_dir}/${date}-960.mp4" | tee -a $log_file
     print_stats $tik "FFmpeg 480x"
 fi
@@ -228,7 +228,7 @@ if [ $(( 10#$start_minute % $DAILY_TIMELAPSE_UPLOAD_INTERVAL )) -eq 0 ] || [ "$1
 
     wait_for_video_ready_to_stream $timelapse_video_id "latest-video-id"
     url=$(generate_stream_video_downloads $timelapse_video_id)
-    put_kv_value "latest-timelapse-download-url" $url
+    put_kv_value "latest-download-url" $url
 
     if [ -f "${dir}/latest_timelapse_video_id.txt" ]; then
         latest_timelapse_video_id=$(cat "${dir}/latest_timelapse_video_id.txt")
