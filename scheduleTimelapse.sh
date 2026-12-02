@@ -8,14 +8,29 @@ make_command="/usr/bin/screen -dmS make-timelapse ${DIR}/make.sh"
 tomorrow=$(date --date='tomorrow' +"%Y-%m-%d")
 
 url="http://api.sunrise-sunset.org/json?date=$tomorrow&lat=$SUNRISE_SUNSET_LATITUDE&lng=$SUNRISE_SUNSET_LONGITUDE"
-result=$(curl -s $url)
+# api.sunrise-sunset.org, retried; on Nov 25-Dec 1 2026 the lookup failed (no network) and the old
+# code installed 7:00 as both sunrise and sunset (start 6:30, stop 19:30). Now a failed lookup keeps
+# the current schedule.
+fail () {
+    echo "$1, keeping the current schedule" >&2
+    logger -t "$(basename "$0")" "$1, keeping the current schedule"
+    exit 1
+}
 
-sunrise=$(echo $result | jq '.results.sunrise')
-sunrise=${sunrise:1:-1}
+time_re='^[0-9]{1,2}:[0-9]{2}:[0-9]{2} (AM|PM)$'
+for attempt in 1 2 3 4 5; do
+    result=$(curl -sS --max-time 30 "$url" 2>&1)
+    sunrise=$(echo "$result" | jq -r '.results.sunrise // empty' 2>/dev/null)
+    sunset=$(echo "$result" | jq -r '.results.sunset // empty' 2>/dev/null)
+    if [[ "$sunrise" =~ $time_re && "$sunset" =~ $time_re ]]; then
+        break
+    fi
+    sunrise=""
+    [ "$attempt" -lt 5 ] && sleep 60
+done
+[ -n "$sunrise" ] || fail "Sunrise/sunset lookup failed: ${result:0:200}"
+
 sunrise=$(date -d "$sunrise UTC" +%-I:%M)
-
-sunset=$(echo $result | jq '.results.sunset')
-sunset=${sunset:1:-1}
 sunset=$(date -d "$sunset UTC" +%-I:%M)
 
 echo "Sunrise: ${sunrise}am"
@@ -69,6 +84,12 @@ cron=$(sed "s,.*#SUNRISE_RANGE_COMMAND$,$sunrise_range_cron,g" <<< "$cron")
 cron=$(sed "s,.*#RANGE_COMMAND$,$range_cron,g" <<< "$cron")
 cron=$(sed "s,.*#SUNSET_RANGE_COMMAND$,$sunset_range_cron,g" <<< "$cron")
 cron=$(sed "s,.*#SUNSET_FINALE_COMMAND$,$sunset_finale_cron,g" <<< "$cron")
+
+for tag in SUNRISE_RANGE_COMMAND RANGE_COMMAND SUNSET_RANGE_COMMAND SUNSET_FINALE_COMMAND; do
+    if ! printf '%s\n' "$cron" | grep -qE "^[0-9*][0-9*/,-]* [0-9][0-9-]* \* \* \* .*#${tag}\$"; then
+        fail "New crontab is missing a valid #${tag} line"
+    fi
+done
 
 echo "$cron" | crontab -
 
