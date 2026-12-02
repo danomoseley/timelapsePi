@@ -124,6 +124,14 @@ while [ $failed_pics -lt 3 ]; do
             convert "$filename" -thumbnail 600 - | /home/pi/.local/bin/aws s3 cp --quiet - s3://camp.danomoseley.com/latest_pic_thumb.jpg --expires "$(date -d '+1 minute' --utc +'%Y-%m-%dT%H:%M:%SZ')"
 
             /home/pi/.local/bin/aws s3 cp --quiet $filename "s3://camp.danomoseley.com/archive/photo/$date/$timestamp.jpg"
+
+            # A time-stamped close-up of one spot (the boat at camp): BOAT_CROP_GEOMETRY in config.cfg,
+            # an ImageMagick crop geometry such as 125x125+1535+870. Unset = no close-up.
+            if [ -n "$BOAT_CROP_GEOMETRY" ]; then
+                boat_crop_filename=$destination/$timestamp-boat.jpg
+                convert "$filename" -crop "$BOAT_CROP_GEOMETRY" +repage -pointsize 24 -fill white -undercolor '#00000080' -annotate +0+20 "$(date +"%m/%d %I:%M")" "$boat_crop_filename"
+                /home/pi/.local/bin/aws s3 cp --quiet $boat_crop_filename s3://camp.danomoseley.com/latest_boat_pic.jpg --expires "$(date -d '+1 minute' --utc +'%Y-%m-%dT%H:%M:%SZ')"
+            fi
             disk_usage=$( df -h | grep '/dev/root' | awk {'print $5'} | sed 's/%//' )
             if [ $disk_usage -ge 90 ]; then
                 echo "Disk space $disk_usage%"
