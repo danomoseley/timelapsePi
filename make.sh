@@ -4,6 +4,7 @@ umask 002
 
 dir=$(cd $(dirname $0); pwd -P)
 source $dir/config.cfg
+source $dir/pullAlert.sh
 
 libx264_preset=${LIBX264_PRESET:-medium}
 # Lower CRF = higher quality, 17 should be effectively lossless and 23 is default
@@ -151,14 +152,18 @@ echo "Starting rsync..." | tee -a $log_file
 # Time out instead of hanging when the Pi is unreachable (Nov 24 2026: a run hung for hours when
 # its WiFi stalled mid-transfer, and one from Nov 19 was still waiting on a dead address 13 days
 # later), and keep rsync's errors in the log.
+count_recordings () { shopt -s nullglob; local f=("$tmp_dir"/*.h264); shopt -u nullglob; echo ${#f[@]}; }
+before_count=$(count_recordings)
 rsync_status=0
 nice -19 rsync --remove-source-files -a --timeout=120 \
     -e "ssh -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" \
     --include="${date}*.h264" --exclude='*' "${PI_HOST}:~/timelapsePi/vid/" $tmp_dir >> $log_file 2>&1 || rsync_status=$?
 if [ $rsync_status -ne 0 ]; then
     echo "Rsync from ${PI_HOST} failed (exit ${rsync_status}), see above" | tee -a $log_file
+    pull_check 0 "rsync from ${PI_HOST} failed (exit ${rsync_status})" || true
     exit 1
 fi
+pull_check $(( $(count_recordings) - before_count )) "" || true
 print_stats $tik "Rsync"
 
 shopt -s nullglob
