@@ -2,3 +2,9 @@ config.cfg
 archive/
 aws/
 vid/
+
+# make.sh's output on the processing server
+/*.mp4
+/*-output.txt
+/*_video_id.txt
+/*_alert_state
