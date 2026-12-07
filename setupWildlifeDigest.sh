@@ -22,8 +22,10 @@ MODEL="$ENV/md_v5a.0.1.pt"
 if [ ! -s "$MODEL" ]; then
     downloaded=$("$ENV/bin/python" -c '
 from megadetector.detection.run_detector import try_download_known_detector
-print(try_download_known_detector("MDV5A"))')
-    cp "$downloaded" "$MODEL.tmp" && mv "$MODEL.tmp" "$MODEL"
+print(try_download_known_detector("MDV5A"))' | tail -1)  # it also prints status lines
+    [ -s "$downloaded" ] || { echo "Model download failed: $downloaded" >&2; exit 1; }
+    cp "$downloaded" "$MODEL.tmp"
+    mv "$MODEL.tmp" "$MODEL"
 fi
 
 "$ENV/bin/python" -c '
