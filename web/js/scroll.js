@@ -2,16 +2,19 @@ sorted_files=[];
 touch = false;
 
 $(document).ready(function() {
-  $("body").on("swipeleft",function(){
-    loadPreviousPic();
+  $("body").on("swipeleft",function(e){
+    swipeStep(e, -1);
   });
-  $("body").on("swiperight",function(){
-    loadNextPic();
+  $("body").on("swiperight",function(e){
+    swipeStep(e, 1);
   });
+  // each touch is its own gesture: steps left over from an earlier swipe can't carry on
   $("body").bind("touchstart", function(){
     touch = true;
-  }).bind("touchend", function(){
+    gesture++;
+  }).bind("touchend touchcancel", function(){
     touch = false;
+    gesture++;
   });
   $("#date").change(function(){
   	date = $(this).val();
@@ -153,7 +156,7 @@ function getPics(date, ContinuationToken = null, files = [], request = ++pics_re
     sorted_files = files;
     $('#scrubber').attr('max', Math.max(sorted_files.length-1, 0));
     if (sorted_files.length == 0) {
-      $('#container img').remove();
+      $('#pic').hide();
       $('#time').text('no photos');
       return;
     }
@@ -171,20 +174,41 @@ function loadCurentPic() {
   loadPic(current_index);
 }
 
-function loadNextPic() {
-  stopPlay();
-  if (current_index < sorted_files.length-1) {
-    current_index = current_index + 1;
-    loadPic(current_index, loadNextPic);
+// Swipe to step one photo; keep the finger down after swiping to keep going that way, one photo
+// every HOLD_STEP_MS once it has loaded. Swipes that start on the slider bar are the slider's.
+var gesture = 0;
+var HOLD_STEP_MS = 50;
+function swipeStep(e, dir) {
+  if ($(e.target).closest('#bar').length) {
+    return;
   }
+  step(dir, gesture);
+}
+
+function step(dir, g) {
+  stopPlay();
+  var next = current_index + dir;
+  if (next < 0 || next >= sorted_files.length) {
+    return;
+  }
+  current_index = next;
+  loadPic(current_index, function() {
+    if (touch && g == gesture) {
+      setTimeout(function() {
+        if (touch && g == gesture) {
+          step(dir, g);
+        }
+      }, HOLD_STEP_MS);
+    }
+  });
+}
+
+function loadNextPic() {
+  step(1, -1);  // -1: never the current gesture, so one step only
 }
 
 function loadPreviousPic() {
-  stopPlay();
-  if (current_index > 0) {
-    current_index = current_index - 1;
-    loadPic(current_index, loadPreviousPic);
-  }
+  step(-1, -1);
 }
 
 // Play: one picture after another, each as soon as the previous one has loaded (at most ~12 a
@@ -219,13 +243,15 @@ function loadPic(i, callback) {
   imgPath = sorted_files[i].Key
   $('#scrubber').val(i);
   $('#time').text(picTime(imgPath));
-  $('<img style="max-height:100%;max-width:100%;" src="/'+ imgPath +'">').load(function() {
+  // Load off-screen, then show it in the one #pic element. The element is never replaced: a touch
+  // that started on a replaced element never reports the finger lifting, so holds never ended.
+  var src = '/' + imgPath;
+  $(new Image()).load(function() {
     // while dragging, pictures can finish loading out of order: only show the one still wanted
     if (i != current_index) {
       return;
     }
-    $('#container img').remove();
-    $(this).appendTo('#container');
+    $('#pic').attr('src', src).show();
     for (var k = 1; k <= 5 && i+k < sorted_files.length; k++) {
       new Image().src = '/' + sorted_files[i+k].Key;  // warm the cache for scrubbing and play
     }
@@ -242,8 +268,8 @@ function loadPic(i, callback) {
       }
       return;
     }
-    if (touch && callback !== undefined) {
-      setTimeout(callback, 17); // 60fps - 1 hour in timelapse per second 
+    if (callback !== undefined) {
+      callback();
     }
-   });
+   }).attr('src', src);
 }
