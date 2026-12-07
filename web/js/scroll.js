@@ -29,8 +29,16 @@ $(document).ready(function() {
     }
     e.preventDefault();
   });
-  window.addEventListener('mousewheel', function(e){
-    if (e.wheelDelta > 0) {
+  // 'wheel' works in every browser ('mousewheel' never fired in Firefox); one picture per 40 ms
+  // at most, so a trackpad's burst of small events doesn't race through the day
+  var last_wheel = 0;
+  window.addEventListener('wheel', function(e){
+    var now = Date.now();
+    if (e.deltaY == 0 || now - last_wheel < 40) {
+      return;
+    }
+    last_wheel = now;
+    if (e.deltaY < 0) {
       loadNextPic();
     } else {
       loadPreviousPic();
@@ -106,26 +114,39 @@ function getDays(ContinuationToken = null) {
   });
 }
 
-function getPics(date) {
+// S3 lists at most 1000 files per request and a day has ~1200 photos, so keep asking until the
+// listing is complete. pics_request makes a slow listing for a day no longer selected stop.
+var pics_request = 0;
+function getPics(date, ContinuationToken = null, files = [], request = ++pics_request) {
   var s3 = new AWS.S3();
   var params = {
     Bucket: "camp.danomoseley.com",
     Prefix: "archive/photo/"+date+"/"
   };
+  if (ContinuationToken !== null) {
+    params['ContinuationToken'] = ContinuationToken
+  }
   s3.listObjectsV2(params, function(err, data) {
+    if (request != pics_request) {
+      return;
+    }
     if (err) {
       console.log(err, err.stack);
-    } else {
-      sorted_files=data.Contents
-      today_date = moment().format('YYMMDD')
-      if (date == today_date) {
-        current_index = sorted_files.length-1;
-      } else {
-        current_index = parseInt(sorted_files.length/2)
-      }
-      
-		  loadCurentPic();
+      return;
     }
+    files = files.concat(data.Contents);
+    if (data.IsTruncated) {
+      getPics(date, data.NextContinuationToken, files, request);
+      return;
+    }
+    sorted_files = files;
+    today_date = moment().format('YYMMDD')
+    if (date == today_date) {
+      current_index = sorted_files.length-1;
+    } else {
+      current_index = parseInt(sorted_files.length/2)
+    }
+    loadCurentPic();
   });
 }
 
