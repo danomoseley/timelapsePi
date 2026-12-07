@@ -274,7 +274,17 @@ fi
 
 tik=$SECONDS
 echo "Starting FFmpeg 60x processing (preset: ${libx264_preset}, crf: ${libx264_crf}, frames: ${FRAME_SELECTION})..." | tee -a $log_file
-nice -19 ffmpeg -loglevel error -y -r 25 -f concat -safe 0 -i $processing_dir/${date}-list.txt "${speedup_args[@]}" -c:v libx264 -preset "$libx264_preset" -crf "$libx264_crf" -an -f mp4 "${processing_dir}/${date}-60.mp4" | tee -a $log_file
+# Decoding every camera frame was ~60% of this step's CPU, so the GPU decodes them (output is
+# frame-for-frame identical). The 1-in-60 frames kept are still encoded with libx264, so the day's
+# video stays one consistent encode. If the GPU decode fails (e.g. the NVIDIA driver broke after a
+# kernel update), the step runs again on the CPU.
+encode_60x () {
+    nice -19 ffmpeg -loglevel error -y "$@" -r 25 -f concat -safe 0 -i $processing_dir/${date}-list.txt "${speedup_args[@]}" -c:v libx264 -preset "$libx264_preset" -crf "$libx264_crf" -an -f mp4 "${processing_dir}/${date}-60.mp4"
+}
+if ! encode_60x -hwaccel cuda >> $log_file 2>&1; then
+    echo "GPU decode failed (see above), encoding on the CPU instead" | tee -a $log_file
+    encode_60x | tee -a $log_file
+fi
 print_stats $tik "FFmpeg 60x"
 
 append_new_video "60"
