@@ -79,11 +79,19 @@ sunset_range_cron="0-$sunset_range_end_minute/10 $sunset_range_end_hour * * * $m
 sunset_finale_cron="$sunset_finale_minute $sunset_finale_hour * * * $make_command sunset #SUNSET_FINALE_COMMAND"
 range_cron="*/10 $range_hour_start-$range_hour_end * * * $make_command #RANGE_COMMAND"
 
+# Optional: wildlifeDigest.py (see setupWildlifeDigest.sh) runs WILDLIFE_DIGEST_DELAY_MINUTES after
+# the sunset finale, once the day's photos are in. Only set if the crontab has a line ending in
+# #WILDLIFE_DIGEST_COMMAND.
+digest_total=$(( sunset_finale_hour * 60 + sunset_finale_minute + ${WILDLIFE_DIGEST_DELAY_MINUTES:-60} ))
+((digest_total > 23 * 60 + 59)) && digest_total=$((23 * 60 + 59))
+digest_cron="$((digest_total % 60)) $((digest_total / 60)) * * * ${DIR}/mdenv/bin/python ${DIR}/wildlifeDigest.py > /dev/null 2>\&1 #WILDLIFE_DIGEST_COMMAND"
+
 cron=$(crontab -l)
 cron=$(sed "s,.*#SUNRISE_RANGE_COMMAND$,$sunrise_range_cron,g" <<< "$cron")
 cron=$(sed "s,.*#RANGE_COMMAND$,$range_cron,g" <<< "$cron")
 cron=$(sed "s,.*#SUNSET_RANGE_COMMAND$,$sunset_range_cron,g" <<< "$cron")
 cron=$(sed "s,.*#SUNSET_FINALE_COMMAND$,$sunset_finale_cron,g" <<< "$cron")
+cron=$(sed "s,.*#WILDLIFE_DIGEST_COMMAND$,$digest_cron,g" <<< "$cron")
 
 for tag in SUNRISE_RANGE_COMMAND RANGE_COMMAND SUNSET_RANGE_COMMAND SUNSET_FINALE_COMMAND; do
     if ! printf '%s\n' "$cron" | grep -qE "^[0-9*][0-9*/,-]* [0-9][0-9-]* \* \* \* .*#${tag}\$"; then

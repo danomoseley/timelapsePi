@@ -10,3 +10,6 @@ vid/
 /*_alert_state
 /backup_state
 /mirror_state
+
+# wildlifeDigest.py's Python environment and model (setupWildlifeDigest.sh)
+/mdenv/
