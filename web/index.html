@@ -8,7 +8,13 @@
       <script src="js/moment.min.js"></script>
       <script src="https://sdk.amazonaws.com/js/aws-sdk-2.1692.0.min.js"></script>
       <script src="js/scroll.js"></script>
-      <style>.ui-page{ height:100%; }</style>
+      <style>
+         .ui-page{ height:100%; }
+         #bar{ display:flex; align-items:center; gap:10px; padding:4px 8px; font-family:sans-serif; }
+         #scrubber{ flex:1; min-width:0; }
+         #time{ white-space:nowrap; min-width:8em; text-align:right; font-variant-numeric:tabular-nums; }
+         #container{ height:calc(100% - 90px); text-align:center; }
+      </style>
       <!-- Global site tag (gtag.js) - Google Analytics -->
       <script async src="https://www.googletagmanager.com/gtag/js?id=UA-15878927-10"></script>
       <script>
@@ -20,6 +26,11 @@
    </head>
    <body style="height:100%">
       <select id="date"></select>
-      <div style="width:100%;height:100%;" id="container"></div>
+      <div id="bar">
+         <button id="play" data-role="none">Play</button>
+         <input id="scrubber" type="range" min="0" max="0" value="0" step="1" data-role="none">
+         <span id="time"></span>
+      </div>
+      <div id="container"></div>
    </body>
 </html>

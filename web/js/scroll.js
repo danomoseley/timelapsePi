@@ -17,6 +17,13 @@ $(document).ready(function() {
   	date = $(this).val();
   	getPics(date);
   });
+  // time scrubber: drag to any minute of the day; play steps through it
+  $("#scrubber").on("input change", function(){
+    stopPlay();
+    current_index = parseInt($(this).val());
+    loadPic(current_index);
+  });
+  $("#play").click(togglePlay);
   $(document).keydown(function(e) {
     switch(e.which) {
       case 37:
@@ -24,6 +31,9 @@ $(document).ready(function() {
       break;
       case 39:
         loadNextPic();
+      break;
+      case 32:
+        togglePlay();
       break;
       default: return;
     }
@@ -139,7 +149,14 @@ function getPics(date, ContinuationToken = null, files = [], request = ++pics_re
       getPics(date, data.NextContinuationToken, files, request);
       return;
     }
+    stopPlay();
     sorted_files = files;
+    $('#scrubber').attr('max', Math.max(sorted_files.length-1, 0));
+    if (sorted_files.length == 0) {
+      $('#container img').remove();
+      $('#time').text('no photos');
+      return;
+    }
     today_date = moment().format('YYMMDD')
     if (date == today_date) {
       current_index = sorted_files.length-1;
@@ -155,6 +172,7 @@ function loadCurentPic() {
 }
 
 function loadNextPic() {
+  stopPlay();
   if (current_index < sorted_files.length-1) {
     current_index = current_index + 1;
     loadPic(current_index, loadNextPic);
@@ -162,17 +180,68 @@ function loadNextPic() {
 }
 
 function loadPreviousPic() {
+  stopPlay();
   if (current_index > 0) {
     current_index = current_index - 1;
     loadPic(current_index, loadPreviousPic);
   }
 }
 
+// Play: one picture after another, each as soon as the previous one has loaded (at most ~12 a
+// second, about 12 minutes of the day per second).
+var playing = false;
+function togglePlay() {
+  if (playing) {
+    stopPlay();
+  } else if (sorted_files.length > 0) {
+    if (current_index >= sorted_files.length-1) {
+      current_index = 0;
+    }
+    playing = true;
+    $('#play').text('Pause');
+    loadPic(current_index);
+  }
+}
+
+function stopPlay() {
+  playing = false;
+  $('#play').text('Play');
+}
+
+function picTime(key) {
+  return moment(key.split('/').pop().substring(0, 10), 'YYMMDDHHmm').format('MMM D h:mm A');
+}
+
 function loadPic(i, callback) {
+  if (i >= sorted_files.length) {
+    return;
+  }
   imgPath = sorted_files[i].Key
-  $('<img style="max-height:100%;" src="/'+ imgPath +'">').load(function() {
+  $('#scrubber').val(i);
+  $('#time').text(picTime(imgPath));
+  $('<img style="max-height:100%;max-width:100%;" src="/'+ imgPath +'">').load(function() {
+    // while dragging, pictures can finish loading out of order: only show the one still wanted
+    if (i != current_index) {
+      return;
+    }
     $('#container img').remove();
     $(this).appendTo('#container');
+    for (var k = 1; k <= 5 && i+k < sorted_files.length; k++) {
+      new Image().src = '/' + sorted_files[i+k].Key;  // warm the cache for scrubbing and play
+    }
+    if (playing) {
+      if (current_index < sorted_files.length-1) {
+        setTimeout(function() {
+          if (playing) {
+            current_index = current_index + 1;
+            loadPic(current_index);
+          }
+        }, 80);
+      } else {
+        stopPlay();
+      }
+      return;
+    }
     if (touch && callback !== undefined) {
       setTimeout(callback, 17); // 60fps - 1 hour in timelapse per second 
     }
