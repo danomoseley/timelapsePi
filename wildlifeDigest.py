@@ -12,8 +12,9 @@ picture of each visit. Days with nothing found send nothing.
     wildlifeDigest.py 241226 --dry-run  same, but print the digest instead of sending it
 
 Settings come from config.cfg (see config.sample.cfg, DETECT_*). Results are kept per day in
-DETECT_OUT_DIR: YYMMDD.json (MegaDetector output, also the history the filters use) and
-YYMMDD-digest.jpg.
+DETECT_OUT_DIR: YYMMDD.json (MegaDetector output, also the history the filters use), and for days
+with visits YYMMDD-visits.json (the visits after filtering: frame names and boxes, so pictures can
+be cut from the archived photos later) and YYMMDD-digest.jpg.
 
 False alarms filtered out (tuned on 12 winters of camp photos):
 - people and vehicles, and animal boxes under DETECT_MIN_CONF;
@@ -233,6 +234,7 @@ def process(d, dry_run=False):
     groups = visits(filtered_hits(d))
     log("%s: %d frames checked in %ds, %d visit(s)" % (name, len(frames), time.time() - started,
                                                       len(groups)))
+    save_visits(name, len(frames), groups)
     if not groups:
         return True
     pic = os.path.join(OUT_DIR, name + "-digest.jpg")
@@ -247,6 +249,25 @@ def process(d, dry_run=False):
     else:
         ntfy(title, message, pic)
     return True
+
+
+def save_visits(name, frames_checked, groups):
+    """YYMMDD-visits.json: the filtered visits, boxes as MegaDetector gives them (x, y, width,
+    height as fractions of the frame). Removed if a re-run finds none."""
+    path = os.path.join(OUT_DIR, name + "-visits.json")
+    if not groups:
+        if os.path.exists(path):
+            os.unlink(path)
+        return
+    data = {"day": name, "frames_checked": frames_checked, "min_conf": MIN_CONF,
+            "visits": [{"start": g[0][0], "end": g[-1][0], "frames": len({h[0] for h in g}),
+                        "best_conf": round(max(h[1] for h in g), 3),
+                        "hits": [{"frame": f, "conf": round(c, 3), "bbox": [round(v, 4) for v in b]}
+                                 for f, c, b in g]}
+                       for g in groups]}
+    with open(path + ".tmp", "w") as f:
+        json.dump(data, f, indent=1)
+    os.replace(path + ".tmp", path)
 
 
 def load_state():
