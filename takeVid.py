@@ -16,11 +16,7 @@ import multiprocessing
 from botocore.exceptions import ClientError, EndpointConnectionError
 import numpy as np
 import picamera.array
-import smtplib
-from email.mime.application import MIMEApplication
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
-from email.utils import COMMASPACE, formatdate
+import alert
 
 video_start_time = None
 SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
@@ -42,10 +38,7 @@ def load_config(path=os.path.join(SCRIPT_DIR, 'config.cfg')):
 CONFIG = load_config()
 S3_BUCKET = CONFIG.get('S3_BUCKET')                        # latest picture uploads; unset = none
 VID_DIR = CONFIG.get('VID_DIR', os.path.join(SCRIPT_DIR, 'vid'))
-ALERT_EMAIL_USER = CONFIG.get('ALERT_EMAIL_USER')          # Gmail login; unset = no alert emails
-ALERT_EMAIL_PASSWORD = CONFIG.get('ALERT_EMAIL_PASSWORD')  # a Gmail app password
-ALERT_EMAIL_FROM = CONFIG.get('ALERT_EMAIL_FROM', ALERT_EMAIL_USER)
-ALERT_EMAIL_TO = CONFIG.get('ALERT_EMAIL_TO', ALERT_EMAIL_USER)
+NTFY_URL = CONFIG.get('NTFY_URL')                          # ntfy topic for alerts; unset = only logged
 
 
 # systemd stops the service with SIGTERM (the crontab stop at sunset). Python's default for SIGTERM
@@ -67,35 +60,9 @@ for leftover in sorted(glob.glob(os.path.join(VID_DIR, '*.h264*'))):
     elif name.endswith('~incomplete'):
         os.rename(leftover, leftover[:-len('~incomplete')])
 
-def sendAlertEmail(errors, attachments=None):
-    if not (ALERT_EMAIL_USER and ALERT_EMAIL_PASSWORD):
-        print(f"Alert (email not configured): {errors[0]}", flush=True)
-        return
-    
-    msg = MIMEMultipart()
-
-    d = datetime.now().strftime("%m/%d/%Y, %H:%M:%S.%f")
-
-    fromaddr = ALERT_EMAIL_FROM
-    msg['From'] = fromaddr 
-    toaddrs = [a.strip() for a in ALERT_EMAIL_TO.split(',')]
-    msg['To'] = COMMASPACE.join(toaddrs)
-    msg['Date'] = formatdate(localtime=True)
-    msg['Subject'] = f'[ALERT {errors[0]}'
-    msg.attach(MIMEText('\n'.join(errors)))
-    
-    for f in attachments or []:
-        part = MIMEApplication(
-            f,
-            Name='motion.png'
-        )
-        part['Content-Disposition'] = 'attachment; filename="motion.png"'
-        msg.attach(part)
-    server = smtplib.SMTP('smtp.gmail.com:587')
-    server.starttls()
-    server.login(ALERT_EMAIL_USER, ALERT_EMAIL_PASSWORD)
-    server.sendmail(fromaddr, toaddrs, msg.as_string())
-    server.quit()
+def sendAlert(lines, priority='high'):
+    """ntfy alert (alert.py); the first line is the title. Raises if it can't be sent."""
+    alert.send(NTFY_URL, ['Camera Pi: ' + lines[0]] + lines[1:], priority)
 
 def upload_file(previous_file):
     previous_filename = os.path.basename(previous_file)
@@ -133,7 +100,7 @@ def free_low_disk():
         print(f"Low disk space: deleted {os.path.basename(oldest)}", flush=True)
     today = datetime.now().strftime("%y%m%d")
     if deleted and low_disk_alert_day != today:
-        sendAlertEmail([f"Camera Pi low on disk space, deleted {len(deleted)} recordings",
+        sendAlert([f"Camera Pi low on disk space, deleted {len(deleted)} recordings",
                         'Deleted: ' + ', '.join(deleted),
                         'Is make.sh pulling the recordings?'])
         low_disk_alert_day = today
@@ -144,19 +111,19 @@ def check_pulls():
     age_minutes = (time.time() - os.path.getmtime(segments[0])) / 60 if segments else 0
     if age_minutes > STALE_ALERT_MINUTES:
         if not pull_alert_sent:
-            sendAlertEmail([f"Camera recordings not being pulled for {age_minutes:.0f} minutes",
+            sendAlert([f"Camera recordings not being pulled for {age_minutes:.0f} minutes",
                             f"Oldest waiting: {os.path.basename(segments[0])}, {len(segments)} waiting",
                             'Is media.home (make.sh) up and able to reach the camera Pi?'])
             pull_alert_sent = True
     elif pull_alert_sent:
-        sendAlertEmail(['Camera recordings are being pulled again'])
+        sendAlert(['Camera recordings are being pulled again'], priority='default')
         pull_alert_sent = False
 
 def run_checks():
     for check in (free_low_disk, check_pulls):
         try:
             check()
-        except Exception as e:   # e.g. no network for the email; try again at the next split
+        except Exception as e:   # e.g. no network for the alert; try again at the next split
             print(f"{check.__name__} failed: {e}", flush=True)
 
 class DetectMotion(picamera.array.PiMotionAnalysis):
@@ -169,11 +136,8 @@ class DetectMotion(picamera.array.PiMotionAnalysis):
         # If there're more than 10 vectors with a magnitude greater
         # than 60, then say we've detected motion
         if (a > 60).sum() > 10:
-            img = Image.fromarray(a)
-            imageFile = BytesIO()
-            img.save(imageFile, format='PNG')
             timestamp = str(timedelta(seconds=motion_time))
-            sendAlertEmail([f"Motion detected! Video timestamp: {timestamp}"], attachments=[imageFile.getvalue()])
+            sendAlert([f"Motion detected! Video timestamp: {timestamp}"], priority='default')
 
 class SkipUpload(Exception):
     pass
