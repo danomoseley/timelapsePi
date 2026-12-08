@@ -221,7 +221,8 @@ def ntfy(title, message, attachment=None, priority="default", tags="deer"):
                            timeout=60)
 
 
-def hhmm(minute):
+def minutes_hhmm(minute):
+    """Minutes after midnight as HH:MM (hhmm() above takes a photo name)."""
     return "%02d:%02d" % divmod(minute, 60) if minute >= 0 else "none"
 
 
@@ -251,7 +252,7 @@ def process(d, dry_run=False):
     ready, last, expected = day_ready(d, frames, date.today())
     if not ready and not dry_run:
         log("%s: photos only up to %s so far (sunset %s), trying again next run"
-            % (name, hhmm(last), hhmm(expected)))
+            % (name, minutes_hhmm(last), minutes_hhmm(expected)))
         return False
     if not frames:
         log("%s: no photos, skipped" % name)
