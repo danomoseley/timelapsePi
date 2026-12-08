@@ -36,6 +36,8 @@ from datetime import date, datetime, timedelta
 
 from PIL import Image, ImageDraw
 
+import sun
+
 SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
 
 
@@ -59,6 +61,9 @@ PHOTO_DIR = CONFIG.get("DETECT_PHOTO_DIR", "")
 OUT_DIR = CONFIG.get("DETECT_OUT_DIR", "")
 MONTHS = {int(m) for m in CONFIG.get("DETECT_MONTHS", "12 1 2 3").split()}
 HOURS = CONFIG.get("DETECT_HOURS", "0730-1730")
+# where the camera is, for sunset (sun.py, the times schedule.sh gives the camera)
+LATITUDE = float(CONFIG.get("SUNRISE_SUNSET_LATITUDE", "0") or 0)
+LONGITUDE = float(CONFIG.get("SUNRISE_SUNSET_LONGITUDE", "0") or 0)
 # model file saved by setupWildlifeDigest.sh; "MDV5A" makes MegaDetector download it to /tmp
 MODEL = CONFIG.get("DETECT_MODEL", "") or "MDV5A"
 MIN_CONF = float(CONFIG.get("DETECT_MIN_CONF", "0.6"))
@@ -216,14 +221,37 @@ def ntfy(title, message, attachment=None, priority="default", tags="deer"):
                            timeout=60)
 
 
+def hhmm(minute):
+    return "%02d:%02d" % divmod(minute, 60) if minute >= 0 else "none"
+
+
+def last_photo_minute(d):
+    """The minute by which day d's photos are surely in: sunset (the camera shoots until a few
+    minutes after it; schedule.sh, same sun.py times), or the end of DETECT_HOURS if that's earlier.
+    Sunset itself, not the camera's stop: the buffer after it is set in the camera Pi's config."""
+    hours_end = int(HOURS.split("-")[1][:2]) * 60 + int(HOURS.split("-")[1][2:])
+    if not (LATITUDE or LONGITUDE):
+        return hours_end - 10
+    sunset = sun.sun_times(d, LATITUDE, LONGITUDE)[1]
+    return min(hours_end - 10, sunset.hour * 60 + sunset.minute)
+
+
+def day_ready(d, frames, today):
+    """(ready, last photo minute, expected minute). Today's and yesterday's photos may still be
+    arriving (the camera Pi offline with a backlog): wait until they reach sunset."""
+    last = max((int(f[-8:-6]) * 60 + int(f[-6:-4]) for f in frames), default=-1)
+    expected = last_photo_minute(d)
+    return d < today - timedelta(days=1) or last >= expected, last, expected
+
+
 def process(d, dry_run=False):
     """Returns False if the day isn't ready yet (photos still arriving)."""
     name = day_name(d)
     frames = frames_for(d)
-    end_minute = int(HOURS.split("-")[1][:2]) * 60 + int(HOURS.split("-")[1][2:])
-    last = max((int(f[-8:-6]) * 60 + int(f[-6:-4]) for f in frames), default=-1)
-    if d >= date.today() - timedelta(days=1) and last < end_minute - 10 and not dry_run:
-        log("%s: photos only up to %s so far, trying again next run" % (name, last))
+    ready, last, expected = day_ready(d, frames, date.today())
+    if not ready and not dry_run:
+        log("%s: photos only up to %s so far (sunset %s), trying again next run"
+            % (name, hhmm(last), hhmm(expected)))
         return False
     if not frames:
         log("%s: no photos, skipped" % name)

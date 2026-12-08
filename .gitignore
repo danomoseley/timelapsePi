@@ -13,3 +13,4 @@ vid/
 
 # wildlifeDigest.py's Python environment and model (setupWildlifeDigest.sh)
 /mdenv/
+__pycache__/

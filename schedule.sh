@@ -21,34 +21,22 @@ else
     schedule_date=$(date --date='tomorrow' +"%Y-%m-%d")
 fi
 
-url="https://api.sunrise-sunset.org/json?date=$schedule_date&lat=$SUNRISE_SUNSET_LATITUDE&lng=$SUNRISE_SUNSET_LONGITUDE"
-# api.sunrise-sunset.org, retried; on Nov 25-Dec 1 2026 the lookup failed (no network) and the old
-# code installed 7:00 as both sunrise and sunset (start 6:30, stop 19:30). Now a failed lookup keeps
-# the current schedule.
+# Sunrise and sunset from sun.py (no network needed). The camera (schedule.sh), the timelapse runs
+# (scheduleTimelapse.sh) and wildlifeDigest.py all use it, so they agree. Until Dec 2026 this asked
+# api.sunrise-sunset.org, which failed for a week from Nov 25 2026 (no network). A failure keeps the
+# current schedule.
 fail () {
     echo "$1, keeping the current schedule" >&2
     logger -t "$(basename "$0")" "$1, keeping the current schedule"
     exit 1
 }
 
-time_re='^[0-9]{1,2}:[0-9]{2}:[0-9]{2} (AM|PM)$'
-for attempt in 1 2 3 4 5; do
-    result=$(curl -sS --max-time 30 "$url" 2>&1)
-    sunrise=$(echo "$result" | jq -r '.results.sunrise // empty' 2>/dev/null)
-    sunset=$(echo "$result" | jq -r '.results.sunset // empty' 2>/dev/null)
-    if [[ "$sunrise" =~ $time_re && "$sunset" =~ $time_re ]]; then
-        break
-    fi
-    sunrise=""
-    [ "$attempt" -lt 5 ] && sleep 60
-done
-[ -n "$sunrise" ] || fail "Sunrise/sunset lookup failed: ${result:0:200}"
+read -r sunrise sunset < <(python3 "$DIR/sun.py" "$SUNRISE_SUNSET_LATITUDE" "$SUNRISE_SUNSET_LONGITUDE" "$schedule_date" 2>&1)
+time_re='^[0-9]{2}:[0-9]{2}$'
+[[ "$sunrise" =~ $time_re && "$sunset" =~ $time_re ]] || fail "sun.py failed: $sunrise $sunset"
 
-sunrise=$(date -d "$sunrise UTC" +%-I:%M)
-sunset=$(date -d "$sunset UTC" +%-I:%M)
-
-echo "Sunrise: ${sunrise}am"
-echo "Sunset: ${sunset}pm"
+echo "Sunrise: $sunrise"
+echo "Sunset: $sunset"
 
 IFS=':' read sunrise_hour sunrise_minute <<< "$sunrise"
 sunrise_hour=$((10#$sunrise_hour))
@@ -62,7 +50,7 @@ fi
 cron_hour_start=$((sunrise_hour+1))
 
 IFS=':' read sunset_hour sunset_minute <<< "$sunset"
-sunset_hour=$((sunset_hour+12))
+sunset_hour=$((10#$sunset_hour))
 sunset_minute=$((10#$sunset_minute))
 sunset_minute=$((sunset_minute+SUNRISE_SUNSET_BUFFER_MINUTES))
 if ((sunset_minute > 59)); then
